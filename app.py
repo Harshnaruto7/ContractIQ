@@ -1,8 +1,15 @@
+
 import streamlit as st
 import re
 import html
 
 from pdf_extractor import extract_text_from_pdf
+
+from database.db import (
+    init_db,
+    load_pointers,
+    save_extraction_history
+)
 
 
 # --------------------------------------------------
@@ -20,7 +27,7 @@ st.set_page_config(
 # PREDEFINED POINTERS AND SEARCH KEYWORDS
 # --------------------------------------------------
 
-POINTER_KEYWORDS = {
+DEFAULT_POINTERS = {
     "Contract Title": [
         "solicitation title",
         "contract title",
@@ -98,7 +105,22 @@ POINTER_KEYWORDS = {
     ]
 }
 
+
+# --------------------------------------------------
+# DATABASE INITIALIZATION
+# --------------------------------------------------
+
+init_db(DEFAULT_POINTERS)
+
+# Load predefined and custom pointers from SQLite
+POINTER_KEYWORDS = load_pointers()
+
 PREDEFINED_POINTERS = list(POINTER_KEYWORDS.keys())
+
+
+# --------------------------------------------------
+# POINTER ICONS
+# --------------------------------------------------
 
 POINTER_ICONS = {
     "Contract Title": "🏷️",
@@ -153,7 +175,7 @@ def extract_pointer_information(extracted_pages, selected_pointers):
 
     for pointer in selected_pointers:
 
-        keywords = POINTER_KEYWORDS[pointer]
+        keywords = POINTER_KEYWORDS.get(pointer, [])
 
         matches = []
 
@@ -313,7 +335,6 @@ st.markdown(
                      'Segoe UI', sans-serif;
     }
 
-    /* Hide default Streamlit chrome */
     #MainMenu, footer {
         visibility: hidden;
     }
@@ -457,7 +478,7 @@ st.markdown(
         background: rgba(99, 102, 241, 0.18);
     }
 
-    /* ---------- Pill navigation (radio) ---------- */
+    /* ---------- Navigation ---------- */
 
     div[data-testid="stRadio"] div[role="radiogroup"] {
         gap: 8px;
@@ -651,7 +672,7 @@ st.markdown(
         line-height: 1.55;
     }
 
-    /* ---------- Expanders (document viewer) ---------- */
+    /* ---------- Expanders ---------- */
 
     div[data-testid="stExpander"] {
         border-radius: 14px;
@@ -795,20 +816,42 @@ if uploaded_file is not None:
                 use_container_width=True
             ):
 
-                st.session_state["extraction_results"] = (
-                    extract_pointer_information(
-                        extracted_pages,
-                        selected_pointers
-                    )
+                # Generate extraction results
+                new_results = extract_pointer_information(
+                    extracted_pages,
+                    selected_pointers
                 )
 
+                # Store results in Streamlit session state
+                st.session_state["extraction_results"] = new_results
+
+                # Store selected pointers
                 st.session_state["last_selected_pointers"] = (
                     selected_pointers
                 )
 
+                # Store document name
                 st.session_state["extraction_document"] = (
                     uploaded_file.name
                 )
+
+                # Save extraction history in SQLite
+                history_id = save_extraction_history(
+                    document_name=uploaded_file.name,
+                    file_size_mb=file_size,
+                    total_pages=total_pages,
+                    selected_pointers=selected_pointers,
+                    results=new_results
+                )
+
+                # Store database history ID
+                st.session_state["extraction_history_id"] = history_id
+
+                st.success(
+                    f"Extraction saved successfully! "
+                    f"History ID: {history_id}"
+                )
+
 
             # Display extraction results
 
