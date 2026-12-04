@@ -1,6 +1,7 @@
 
 import json
 import sqlite3
+import hashlib
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,23 @@ def init_db(default_pointers: dict[str, list[str]]) -> None:
                 name TEXT PRIMARY KEY,
                 keywords_json TEXT NOT NULL,
                 is_custom INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        # Table for uploaded documents
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_name TEXT NOT NULL,
+                content_hash TEXT NOT NULL UNIQUE,
+                file_size_mb REAL NOT NULL,
+                total_pages INTEGER NOT NULL,
+                word_count INTEGER NOT NULL DEFAULT 0,
+                character_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
@@ -158,6 +176,127 @@ def upsert_pointer(
         )
 
         conn.commit()
+
+
+# --------------------------------------------------
+# SAVE DOCUMENT
+# --------------------------------------------------
+
+def save_document(
+    document_name: str,
+    pdf_bytes: bytes,
+    file_size_mb: float,
+    total_pages: int,
+    word_count: int,
+    character_count: int,
+) -> int:
+    """
+    Save document metadata and return its database ID.
+    Avoid saving duplicate PDF content.
+    """
+
+    content_hash = hashlib.sha256(pdf_bytes).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+
+        conn.execute(
+            """
+            INSERT INTO documents (
+                document_name,
+                content_hash,
+                file_size_mb,
+                total_pages,
+                word_count,
+                character_count,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+
+            ON CONFLICT(content_hash) DO UPDATE SET
+                updated_at = excluded.updated_at
+            """,
+            (
+                document_name,
+                content_hash,
+                round(file_size_mb, 2),
+                total_pages,
+                word_count,
+                character_count,
+                now,
+                now,
+            ),
+        )
+
+        row = conn.execute(
+            """
+            SELECT id
+            FROM documents
+            WHERE content_hash = ?
+            """,
+            (content_hash,),
+        ).fetchone()
+
+        return int(row["id"])
+
+
+# --------------------------------------------------
+# LIST DOCUMENTS
+# --------------------------------------------------
+
+def list_documents(limit: int = 50) -> list[dict]:
+    """
+    Retrieve recently saved documents.
+    """
+
+    with get_connection() as conn:
+
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                document_name,
+                file_size_mb,
+                total_pages,
+                word_count,
+                character_count,
+                created_at,
+                updated_at
+            FROM documents
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+# --------------------------------------------------
+# GET ONE DOCUMENT
+# --------------------------------------------------
+
+def get_document(document_id: int) -> dict | None:
+    """
+    Retrieve one document using its database ID.
+    """
+
+    with get_connection() as conn:
+
+        row = conn.execute(
+            """
+            SELECT *
+            FROM documents
+            WHERE id = ?
+            """,
+            (document_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    return dict(row)
 
 
 # --------------------------------------------------

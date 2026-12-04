@@ -2,13 +2,17 @@
 import streamlit as st
 import re
 import html
+import hashlib
 
 from pdf_extractor import extract_text_from_pdf
 
 from database.db import (
     init_db,
     load_pointers,
-    save_extraction_history
+    save_extraction_history,
+    save_document,
+    list_documents,
+    get_document
 )
 
 
@@ -725,11 +729,50 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
 
+    # Get complete PDF content as bytes
+    pdf_bytes = uploaded_file.getvalue()
+
+    # Extract text from the uploaded PDF
     extracted_pages = extract_text_from_pdf(uploaded_file)
 
+    # Calculate document metadata
     total_pages = len(extracted_pages)
 
     file_size = uploaded_file.size / (1024 * 1024)
+
+    combined_text = " ".join(
+        page["text"] for page in extracted_pages
+    )
+
+    word_count = len(combined_text.split())
+
+    character_count = len(combined_text)
+
+    # Generate SHA-256 fingerprint
+    content_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+    # Save document only when its content changes
+    if st.session_state.get("saved_document_hash") != content_hash:
+
+        document_id = save_document(
+            document_name=uploaded_file.name,
+            pdf_bytes=pdf_bytes,
+            file_size_mb=file_size,
+            total_pages=total_pages,
+            word_count=word_count,
+            character_count=character_count
+        )
+
+        st.session_state["saved_document_hash"] = content_hash
+        st.session_state["saved_document_id"] = document_id
+
+        st.success(
+            f"Document saved successfully! Document ID: {document_id}"
+        )
+
+    else:
+
+        document_id = st.session_state["saved_document_id"]
 
 
     # --------------------------------------------------
@@ -744,7 +787,7 @@ if uploaded_file is not None:
 
             st.markdown("### 📄 " + uploaded_file.name)
 
-            st.caption("✔ Uploaded and ready for analysis")
+            st.caption("✔ Uploaded and registered in Document Manager")
 
         with col2:
 
@@ -773,7 +816,12 @@ if uploaded_file is not None:
 
     section = st.radio(
         "Workspace",
-        ["🎯 Extract", "🔎 Search", "📄 Document"],
+        [
+            "🎯 Extract",
+            "🔎 Search",
+            "📄 Document",
+            "🗂️ Documents"
+        ],
         horizontal=True,
         label_visibility="collapsed",
         key="active_section"
@@ -1054,7 +1102,7 @@ if uploaded_file is not None:
 
 
     # --------------------------------------------------
-    # DOCUMENT SECTION
+    # DOCUMENT VIEWER SECTION
     # --------------------------------------------------
 
     elif section == "📄 Document":
@@ -1085,6 +1133,101 @@ if uploaded_file is not None:
             ):
 
                 st.text(page["text"])
+
+
+    # --------------------------------------------------
+    # DOCUMENT MANAGER SECTION
+    # --------------------------------------------------
+
+    elif section == "🗂️ Documents":
+
+        section_header(
+            "🗂️",
+            "Document Manager",
+            "View and manage your previously uploaded documents."
+        )
+
+        documents = list_documents()
+
+        if documents:
+
+            st.markdown("### Saved Documents")
+
+            st.caption(
+                f"{len(documents)} documents registered in ContractIQ"
+            )
+
+            for document in documents:
+
+                with st.container(border=True):
+
+                    col1, col2 = st.columns([3, 1])
+
+                    with col1:
+
+                        st.markdown(
+                            f"**📄 {html.escape(document['document_name'])}**"
+                        )
+
+                        st.caption(
+                            f"Document ID: {document['id']}"
+                        )
+
+                    with col2:
+
+                        st.metric(
+                            "File Size",
+                            f"{document['file_size_mb']:.2f} MB"
+                        )
+
+                    metric1, metric2, metric3 = st.columns(3)
+
+                    metric1.metric(
+                        "Pages",
+                        document["total_pages"]
+                    )
+
+                    metric2.metric(
+                        "Words",
+                        f"{document['word_count']:,}"
+                    )
+
+                    metric3.metric(
+                        "Characters",
+                        f"{document['character_count']:,}"
+                    )
+
+                    with st.expander("View document details"):
+
+                        document_details = get_document(
+                            document["id"]
+                        )
+
+                        if document_details:
+
+                            st.write(
+                                "**Filename:**",
+                                document_details["document_name"]
+                            )
+
+                            st.write(
+                                "**Content Hash:**",
+                                document_details["content_hash"]
+                            )
+
+                            st.write(
+                                "**Created At:**",
+                                document_details["created_at"]
+                            )
+
+                            st.write(
+                                "**Last Updated:**",
+                                document_details["updated_at"]
+                            )
+
+        else:
+
+            st.info("No documents have been saved yet.")
 
 
 else:
